@@ -169,7 +169,7 @@ async function showReport(
     generatedAt: what.at,
     board: { owner: what.owner, repos: what.repos },
     stats: { prs: saved.prs, repos: saved.repos, you: saved.you, coveredFrom: saved.coveredFrom },
-    billing: { priceUsd: deps.config.subscriptionPrice, renewalDay: deps.config.billingDay },
+    subscriptions: deps.config.subscriptions,
     statsStatus: isLoadingStats ? (statsStatus ?? undefined) : undefined,
     boardStatus: what.boardStatus,
     recentPrs: what.recent,

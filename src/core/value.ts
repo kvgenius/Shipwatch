@@ -16,8 +16,46 @@ export type Billing = {
   renewalDay: number
 }
 
+/** One AI subscription: whose work it pays for (the name the stats attribute commits to), and its price and renewal day. */
+export type Subscription = Billing & {
+  /** The AI's name as Stats labels it (`Claude`, `Copilot`, `Cursor`...), or any name added through `aiNames`. */
+  name: string
+}
+
 /** What the settings start as when nothing is set: the Claude Pro plan, billed on the 14th. Every one of them can be changed. */
 export const DEFAULT_BILLING: Billing = { priceUsd: 20, renewalDay: 14 }
+export const DEFAULT_SUBSCRIPTIONS: Subscription[] = [{ name: 'Claude', ...DEFAULT_BILLING }]
+
+/**
+ * Subscriptions from a setting: a list of `{ name, priceUsd, renewalDay }` (the app's config.json) or text of
+ * `Name:price:day` entries separated by commas (a plugin option), e.g. `Claude:20:14, Copilot:10:1`. A price or day that
+ * is missing or not valid falls back to the defaults; an entry with no name is dropped; a name is kept once. Nothing
+ * usable gives undefined, so the caller can use the defaults.
+ */
+export const parseSubscriptions = (input: unknown): Subscription[] | undefined => {
+  const entries: unknown[] =
+    typeof input === 'string'
+      ? input
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+          .map(s => {
+            const [name, price, day] = s.split(':').map(p => p.trim())
+            return { name, priceUsd: price === undefined || price === '' ? undefined : Number(price), renewalDay: day }
+          })
+      : Array.isArray(input)
+        ? input
+        : []
+  const out: Subscription[] = []
+  for (const e of entries) {
+    const o = e && typeof e === 'object' ? (e as Record<string, unknown>) : {}
+    const name = typeof o.name === 'string' ? o.name.trim() : ''
+    if (!name || out.some(s => s.name.toLowerCase() === name.toLowerCase())) continue
+    const price = typeof o.priceUsd === 'number' && Number.isFinite(o.priceUsd) && o.priceUsd >= 0 ? o.priceUsd : DEFAULT_BILLING.priceUsd
+    out.push({ name, priceUsd: price, renewalDay: cleanRenewalDay(o.renewalDay) ?? DEFAULT_BILLING.renewalDay })
+  }
+  return out.length > 0 ? out : undefined
+}
 
 export type Period = {
   /** First instant of the period, epoch ms (UTC midnight of the renewal day). */
