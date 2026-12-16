@@ -39,7 +39,8 @@ import {
 } from '../src/core/stats'
 import { loadStatsCache, refreshStats, statsAreFresh } from '../src/core/statsService'
 import type { Board, Checks, Level, PrView, RecentPr, RepoEffort, RepoView, StatsBoard, StatsMode, StepState } from '../src/core/types'
-import { DEFAULT_BILLING, cleanRenewalDay } from '../src/core/value'
+import { DEFAULT_SUBSCRIPTIONS, parseSubscriptions } from '../src/core/value'
+import type { Subscription } from '../src/core/value'
 import type { ViewName } from '../types'
 
 const PANE = 'shipwatch'
@@ -106,8 +107,7 @@ type Config = {
   autoFix: boolean
   autoFixLimit: number
   aiNames: string[]
-  subscriptionPrice: number
-  billingDay: number
+  subscriptions: Subscription[]
   ignore: Set<string>
 }
 
@@ -331,7 +331,7 @@ async function openReport($: any): Promise<void> {
       generatedAt,
       board: { owner: b.owner, repos: b.repos },
       stats: { prs: s.prs, repos: s.repos, you: s.you, coveredFrom: s.coveredFrom },
-      billing: { priceUsd: cfg.subscriptionPrice, renewalDay: cfg.billingDay },
+      subscriptions: cfg.subscriptions,
       effort,
       recentPrs,
       api,
@@ -376,8 +376,7 @@ export const register: Register = (on, options) => {
     staleMs: Math.max(1, num(options.staleDays, 14)) * 86_400_000,
     autoFix: options.autoFix === true,
     autoFixLimit: Math.max(0, Math.round(num(options.autoFixLimit, 5))),
-    subscriptionPrice: Math.max(0, num(options.subscriptionPrice, DEFAULT_BILLING.priceUsd)),
-    billingDay: cleanRenewalDay(Math.round(num(options.billingDay, DEFAULT_BILLING.renewalDay))) ?? DEFAULT_BILLING.renewalDay,
+    subscriptions: parseSubscriptions(str(options.subscriptions)) ?? DEFAULT_SUBSCRIPTIONS,
     aiNames: str(options.aiNames)
       .split(',')
       .map(s => s.trim())

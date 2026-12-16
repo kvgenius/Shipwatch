@@ -9,7 +9,7 @@
 import { REPORT_CLIENT_JS } from './reportClient.generated'
 import { THEMES_CSS } from './themes.generated'
 import type { ApiLimits } from './budget'
-import type { Billing } from './value'
+import type { Subscription } from './value'
 import type { Board, RecentPr, RepoEffort, StatsBoard } from './types'
 
 /**
@@ -32,8 +32,8 @@ export type ReportData = {
     /** The date (YYYY-MM-DD) the merged-PR history held starts, so the value view can say when a period is only partly covered. */
     coveredFrom?: string
   }
-  /** The subscription's price and renewal day from the settings; the page can override both and remembers its own. */
-  billing?: Partial<Billing>
+  /** The AI subscriptions from the settings (a name, price and renewal day each); the page can change them and remembers its own. */
+  subscriptions?: Subscription[]
   /** Set while the stats are still loading (or failed part way); the Stats tab says so. */
   statsStatus?: StatsStatus
   /** Set while the dashboard shown is a saved one being updated (or the update failed); a banner says so. */

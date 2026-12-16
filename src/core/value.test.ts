@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PrSummary } from './types'
-import { DEFAULT_BILLING, cleanRenewalDay, costPerPr, dollars, isCovered, linesPerDollar, periodAt, periodBefore, recentPeriods, valueIn } from './value'
+import { DEFAULT_BILLING, DEFAULT_SUBSCRIPTIONS, cleanRenewalDay, costPerPr, dollars, isCovered, linesPerDollar, parseSubscriptions, periodAt, periodBefore, recentPeriods, valueIn } from './value'
 
 const at = (iso: string): number => Date.parse(`${iso}T00:00:00Z`)
 const pr = (id: string, mergedAt: string, by: PrSummary['by']): PrSummary => ({ id, repo: 'r', mergedAt, by })
@@ -63,4 +63,19 @@ test('renewal days and coverage are checked', () => {
   expect(isCovered(p, undefined)).toBe(true)
   expect(dollars(5)).toBe('$5.00')
   expect(dollars(1234.5)).toBe('$1,234.50')
+})
+
+test('subscriptions are read from text or a list, with defaults for what is missing', () => {
+  expect(DEFAULT_SUBSCRIPTIONS).toEqual([{ name: 'Claude', priceUsd: 20, renewalDay: 14 }])
+  expect(parseSubscriptions('Claude:100:3, Copilot:10:1')).toEqual([
+    { name: 'Claude', priceUsd: 100, renewalDay: 3 },
+    { name: 'Copilot', priceUsd: 10, renewalDay: 1 },
+  ])
+  // A missing or invalid price or day takes the default; no name drops the entry; a name is kept once, case aside.
+  expect(parseSubscriptions('Cursor, :5:2, Claude:x:40, claude:1:1')).toEqual([
+    { name: 'Cursor', priceUsd: 20, renewalDay: 14 },
+    { name: 'Claude', priceUsd: 20, renewalDay: 14 },
+  ])
+  expect(parseSubscriptions([{ name: 'Gemini', priceUsd: 0, renewalDay: 9 }, 7, null])).toEqual([{ name: 'Gemini', priceUsd: 0, renewalDay: 9 }])
+  for (const none of ['', '  ,  ', [], null, undefined, 5, {}]) expect(parseSubscriptions(none)).toBeUndefined()
 })

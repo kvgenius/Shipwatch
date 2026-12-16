@@ -91,24 +91,26 @@ today, so "365 days" is the year up to now, not a calendar year:
   Settings tab with a theme picker (the VisualAssault themes) and a click-through to look at one repo alone. It is the same code as the pane, in `src/core/report.ts`; its script is
   `src/report/client.ts`, bundled into `src/core/reportClient.generated.ts` by `node scripts/build-report.mjs`.
 
-### Claude subscription value
+### AI subscription value
 
-At the bottom of the report's Stats tab, **Claude subscription value** answers "what did the subscription get me?": for each
+At the bottom of the report's Stats tab, **AI subscription value** answers "what did the subscription get me?": for each
 payment period (from one renewal day to the next, the current one and the six before it) the merged PRs, commits and
-lines that **Claude** is named on, then the cost per merged PR and the lines changed per dollar. It ignores the range and
+lines that AI is named on, then the cost per merged PR and the lines changed per dollar. It ignores the range and
 repo filters above it, since a payment period is its own range.
 
-Nothing about the plan is fixed. The price and the renewal day are settings, and both can also be typed straight into
-the page (remembered in the browser, and they win over the settings):
+It is not tied to Claude. Each subscription is an entry with a **name**, a **price per period** and a **renewal day**, and
+the name is just the AI as Stats labels it (`Claude`, `Copilot`, `Cursor`, or any name added through `aiNames`), so another
+AI needs no code, only an entry. Nothing about a plan is fixed. Set the list in the settings, or change it in the page
+(rename, edit, **Add an AI**, remove; remembered in the browser, winning over the settings until **Use the settings**):
 
-| Where | Price | Renewal day |
-|---|---|---|
-| Claude pane options | `subscriptionPrice` (default 20) | `billingDay` (default 14) |
-| The app's `config.json` | `subscriptionPrice` | `billingDay` |
+| Where | Setting |
+|---|---|
+| Claude pane options | `subscriptions`: `name:price:day` entries, comma-separated, e.g. `Claude:20:14, Copilot:10:1` |
+| The app's `config.json` | `"subscriptions": [{ "name": "Claude", "priceUsd": 20, "renewalDay": 14 }]` |
 
-The defaults are the Claude Pro plan ($20), billed on the 14th. A renewal day a month does not have (31 in February) falls on
+With nothing set there is one entry, Claude Pro: $20 on the 14th. A renewal day a month does not have (31 in February) falls on
 that month's last day; periods are cut on UTC dates like the rest of Stats. Platform API credits are a separate
-purchase and are not counted. Only work attributed to Claude counts (a commit with a Claude author or `Co-Authored-By`
+purchase and are not counted. Only work attributed to that AI counts (a commit with it as author or `Co-Authored-By`
 line), and a period reaching back past the merged-PR history that is held is marked **partial**. The price is the
 whole period's, so the cost per PR of the current period falls as it fills.
 
@@ -201,8 +203,7 @@ or for sessions the desktop app starts, set `CLAUDE_CODE_PLUGIN_DIRS` (and
 | `openOnStart` | `false` | Open the pane when a session starts, instead of waiting for `/shipwatch`. A surface that docks panes (the desktop app) shows it beside the transcript (from 144 columns wide; narrower, it waits until you open it). Every open session then polls GitHub, all drawing on the same hourly allowance. |
 | `autoFix` | `false` | When a default-branch build goes from running to failing, queue a prompt in the session asking Claude to find the cause and open a fix PR (never a direct push). Starts its own turn once the session is idle. Only one session is asked, however many are open. |
 | `autoFixLimit` | `5` | Most fix prompts in 24 hours, counted across every open session; one per failing commit, and at most one per repo per hour. |
-| `subscriptionPrice` | `20` | What one payment period of your Claude subscription costs, in dollars, for Stats' subscription value view. `0` shows counts without a cost. |
-| `billingDay` | `14` | Day of the month the subscription renews (1-31). |
+| `subscriptions` | Claude Pro | The AI subscriptions for Stats' subscription value view, as `name:price:renewal day`, comma-separated (`Claude:20:14, Copilot:10:1`). Empty means Claude at $20 on the 14th. |
 | `aiNames` | empty | Extra names to count as AI in Stats, comma-separated, besides the ones recognized automatically. |
 | `includeForks` | `false` | Also track forks. |
 | `ignoreRepos` | empty | Comma-separated repo names to skip. |
