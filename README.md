@@ -88,7 +88,7 @@ today, so "365 days" is the year up to now, not a calendar year:
   the text bars. The charts are SVG strings from `src/core/charts.ts`, so any outlet can draw the same ones.
 - **Full report.** The **Full report** button writes one self-contained HTML page (no network, nothing beside it) to the
   temp folder and opens it in your browser: the dashboard and the stats with filters, sortable tables, the charts, a
-  theme picker (the VisualAssault themes) and a click-through to look at one repo alone. It is the same code as the pane, in `src/core/report.ts`; its script is
+  Settings tab with a theme picker (the VisualAssault themes) and a click-through to look at one repo alone. It is the same code as the pane, in `src/core/report.ts`; its script is
   `src/report/client.ts`, bundled into `src/core/reportClient.generated.ts` by `node scripts/build-report.mjs`.
 
 ### Claude subscription value
@@ -300,7 +300,7 @@ next run carries on from there. The first run reads your whole merged-PR history
 few minutes; after that only the days since are read, and Refresh does not repeat a load that finished in the last ten
 minutes.
 
-The report has a theme picker: the [VisualAssault](https://github.com/gerp93/VisualAssault) themes, vendored at a pinned
+The report has a theme picker on its Settings tab: the [VisualAssault](https://github.com/gerp93/VisualAssault) themes, vendored at a pinned
 tag into `src/core/themes.generated.ts` by `node scripts/update-visual-assault-css.mjs <tag>` (CI checks the file matches its tag).
 Icons are generated from `assets/logo.png` by `npm run icons` in `app/`.
 
@@ -318,3 +318,44 @@ The app is a second product in the same repo: see [KVG_Standards' claude-plugins
 ("A plugin with a companion app"). There is deliberately no `package.json` at the repo root. Releases: every push to
 `main` that touches the app or the code it shares adds installers to that push's release, and **Cut Release** always
 builds them.
+
+## The server (a Linux machine, no window)
+
+`server/` is the same report served over HTTP, for a machine that is on all the time (a home server). It is
+`shipwatch-server`: one program that reads GitHub the way the app does (it imports the app's collectors and the core, so
+nothing is copied), keeps the same files in its data folder, and serves the page on a **loopback** address. Open pages
+update live over an event stream, with no reload.
+
+- **Reached over Tailscale only.** It has no sign-in of its own and refuses to start on any address but loopback;
+  publish it with `sudo tailscale serve --bg --https=8780 http://127.0.0.1:8780` (its own port, never Funnel).
+- **A token, not `gh`.** There is no `gh` on the machine: put a `GITHUB_TOKEN` (read access to repos) in
+  `/etc/shipwatch/server.env`, which only root and the service can read.
+- **Merge and Close are off** unless `SHIPWATCH_ALLOW_ACTIONS=1` is set (and the token has write access to pull
+  requests and contents). When on, the page asks first, then the server re-reads the PR from GitHub before it acts.
+- **What it leaves out:** session time and tokens (they come from Claude Code's transcripts on your own computer, so the
+  Builds tab shows what GitHub holds), and auto-fix (it needs a Claude session to wake).
+- Settings: `GITHUB_TOKEN`, `SHIPWATCH_OWNER`, `SHIPWATCH_PORT` (8780), `SHIPWATCH_DATA_DIR`
+  (`/var/lib/shipwatch`), plus the optional `config.json` in the data folder (`includeForks`, `maxRepos`, `staleDays`,
+  `aiNames`, `ignore`) the app reads.
+
+It ships as `shipwatch-server_<version>_amd64.deb` on each release (one self-contained program with its own Node runtime,
+a systemd unit, a user `shipwatch`, settings in `/etc/shipwatch/server.env`, data in `/var/lib/shipwatch`; see KVG_Standards'
+`node-service-deb.md`). The repo is public, so a machine can fetch it itself:
+
+```bash
+gh release download --repo gerp93/Shipwatch --pattern 'shipwatch-server_*_amd64.deb'   # or download it from the release page
+sudo apt install ./shipwatch-server_*_amd64.deb      # enabled but not started: it needs the token first
+sudo nano /etc/shipwatch/server.env                  # set GITHUB_TOKEN
+sudo systemctl start shipwatch-server
+sudo tailscale serve --bg --https=8780 http://127.0.0.1:8780
+```
+
+An upgrade is the same `apt install` of the newer file; the settings file and the data are kept (`apt purge` removes them).
+To run it from source:
+
+```bash
+cd server
+npm install
+npm run build
+GITHUB_TOKEN=... SHIPWATCH_DATA_DIR=./data node dist/shipwatch-server.cjs
+```

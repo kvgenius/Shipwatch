@@ -1,0 +1,62 @@
+# Deploys the Shipwatch server (the shipwatch-server .deb) to the Holocron, the house server, through its one self-hosted
+# GitHub runner. Design, security rules and inputs: KVG_Standards' holocron-deploy.md. The box's own allowlists (Holocron repo,
+# etc/holocron/) decide that this package and this unit may be installed and restarted.
+#
+# Trigger: a successful push-triggered run of "Auto Release" on main. The deploy fetches the release's .deb from GitHub Releases, so
+# it must run AFTER the release exists: workflow_run fires once Auto Release has finished. (A `release:` or tag trigger would be
+# skipped by the reusable workflow's guard, and a tag pushed with GITHUB_TOKEN does not start workflows anyway.) Cut Release
+# (manual) never deploys. Never add pull_request, pull_request_target, tags or workflow_dispatch here.
+#
+# A release with no .deb (docs-only or plugin-only change) is skipped by the check job below, not failed.
+#
+# A deploy restarts the server, which only drops the page's open connections for a moment (it keeps its data in /var/lib/shipwatch).
+# The health check is "HTTP 200 from /healthz and the unit is active"; /healthz answers plain `ok`, with no version to compare.
+
+name: Deploy to the Holocron
+
+on:
+  workflow_run:
+    workflows: ["Auto Release"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  # Auto Release only builds the server .deb when the server changed; a release for a docs-only or plugin-only change has no .deb. The
+  # reusable workflow would then fail ("no asset matching ..."), so look first and skip the deploy when the latest release has none.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      has_deb: ${{ steps.deb.outputs.has_deb }}
+    steps:
+      - id: deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qE '^shipwatch-server_.*_amd64\.deb$'; then
+            echo "has_deb=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The latest release has no shipwatch-server .deb, so there is nothing to deploy."
+            echo "has_deb=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.has_deb == 'true'
+    uses: kvgenius/KVG_Standards/.github/workflows/deploy-holocron.yml@main
+    with:
+      app: shipwatch-server
+      type: deb                    # tag left empty = the latest release
+      package: shipwatch-server
+      service: shipwatch-server.service
+      health_url: http://127.0.0.1:8780/healthz
+    permissions:
+      contents: read
+      packages: read

@@ -5,3 +5,6 @@ app/node_modules/
 app/dist/
 app/dist-test/
 app/release/
+server/node_modules/
+server/dist/
+server/dist-test/

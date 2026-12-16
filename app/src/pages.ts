@@ -4,13 +4,14 @@
 const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 const STYLE =
-  ':root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;' +
-  'background:Canvas;color:CanvasText}main{max-width:560px;padding:24px}.dim{opacity:.7}pre{white-space:pre-wrap}' +
+  ':root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh;' +
+  'background:Canvas;color:CanvasText}main{width:100%;max-width:560px;padding:24px;box-sizing:border-box}h2{margin:0 0 8px}.dim{opacity:.7}' +
+  'pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;border-radius:8px;background:rgba(128,128,128,.12);font-size:13px}' +
   '#bar{height:6px;border-radius:3px;background:rgba(128,128,128,.3);overflow:hidden;margin:16px 0}#bar>div{height:100%;width:0;background:#3fa66b;transition:width .4s}' +
   '#bar[data-indeterminate]>div{width:30%;animation:slide 1.2s ease-in-out infinite}@keyframes slide{0%{margin-left:-30%}100%{margin-left:100%}}'
 
 const page = (body: string, script = ''): string =>
-  `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'${script ? "; script-src 'unsafe-inline'" : ''}">` +
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'${script ? "; script-src 'unsafe-inline'" : ''}">` +
   `<title>Shipwatch</title><style>${STYLE}</style><main>${body}</main>${script ? `<script>${script}</script>` : ''}`
 
 /** The loading page's own script: a running clock, and `setProgress(text, fraction)` for main to call. */
@@ -53,9 +54,12 @@ export const loadingPage = (): string =>
     LOADING_SCRIPT,
   )
 
-/** Shown when the report could not be built; says what to fix. */
-export const errorPage = (message: string): string =>
-  page(`<h2>Shipwatch could not read GitHub</h2><pre>${escapeHtml(message)}</pre><p class="dim">Fix that, then choose View, Refresh (Ctrl+R).</p>`)
+/**
+ * Shown when the report could not be built; says what to fix. `next` says how to try again, which depends on the
+ * host: the app's menu by default; the server's web page retries by itself.
+ */
+export const errorPage = (message: string, next = 'Fix that, then choose View, Refresh (Ctrl+R).'): string =>
+  page(`<h2>Shipwatch could not read GitHub</h2><pre>${escapeHtml(message)}</pre><p class="dim">${escapeHtml(next)}</p>`)
 
 /** Whether a link may be handed to the operating system: ordinary web links only, never file: or a shell handler. */
 export const isSafeExternalUrl = (url: string): boolean => {

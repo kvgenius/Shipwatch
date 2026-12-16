@@ -69,3 +69,30 @@ jobs:
 
       - name: Bundle the main process
         run: npm run build
+
+  server:
+    # The headless server (server/) for a Linux machine. It reuses the app's collectors and the core, so a change to
+    # either is typechecked, tested and bundled here too. It is released as a .deb by auto-release.yml / cut-release.yml.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Bundle the server
+        run: npm run build

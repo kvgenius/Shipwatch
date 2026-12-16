@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "../app/src/**/*.ts", "../src/core/**/*.ts"],
+  "exclude": ["../src/core/**/*.test.ts", "../app/src/main.ts", "../app/src/preload.ts", "../app/src/updates.ts", "../app/src/app.spec.ts"]
+}

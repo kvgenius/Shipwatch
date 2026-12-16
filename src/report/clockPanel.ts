@@ -71,21 +71,30 @@ function render(panel: HTMLElement): void {
   const known = source()
   const recent = known === undefined ? undefined : inWindow(known, now)
   panel.dataset.sig = signature(recent ?? [], now)
+  // The key's open state survives a redraw, so it does not snap shut while someone is reading it.
+  const wasOpen = panel.querySelector('details')?.open ?? false
   panel.replaceChildren()
 
-  const dial = node('div', 'flex:none;line-height:0')
+  // The dial, the heading beside it, the list and the key are placed by the page's CSS (.ship-clock), which puts the
+  // list under a smaller dial on a phone.
+  const dial = node('div', '')
+  dial.className = 'sc-dial'
   dial.innerHTML = shipClockSvg(now, dotsFor(recent ?? [], now), { size: 190, seconds: !reduceMotion(), format: clock24 })
   panel.append(dial)
 
-  const key = node('div', 'flex:1;min-width:240px')
-  key.append(node('div', 'font-weight:600', 'Last hour'))
+  const head = node('div', '')
+  head.className = 'sc-head'
+  head.append(node('div', 'font-weight:600', 'Last hour'))
+  const key = node('div', '')
+  key.className = 'sc-list'
   if (recent === undefined) {
-    key.append(node('div', 'color:var(--dim)', 'The last hour of PRs is not part of this report.'))
+    head.append(node('div', 'color:var(--dim)', 'The last hour of PRs is not part of this report.'))
   } else {
-    key.append(node('div', 'color:var(--dim);margin-bottom:6px', describeHour(summarize(recent, now))))
+    head.append(node('div', 'color:var(--dim);margin-bottom:6px', describeHour(summarize(recent, now))))
     for (const pr of recent.slice(0, LIST_MAX)) {
       const status = dotStatus(pr)
-      const line = node('div', 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis')
+      const line = node('div', '')
+      line.className = 'sc-line'
       line.append(node('span', `display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;background:${DOT_COLOR[status]}`))
       line.append(node('span', 'color:var(--dim);margin-right:8px', clock24(Date.parse(pr.createdAt))))
       const label = `${pr.repo} #${pr.number}`
@@ -105,9 +114,16 @@ function render(panel: HTMLElement): void {
     }
     if (recent.length > LIST_MAX) key.append(node('div', 'color:var(--dim)', `+${recent.length - LIST_MAX} more`))
   }
-  key.append(colourKey(now))
-  key.append(node('div', 'color:var(--dim);margin-top:6px;font-size:12px', 'The hands show the time. A dot on the rim marks the minute a PR was opened, for the last 60 minutes, coloured by where it stands now. The dial is shaded in two colours that swap each hour, so a dot in the older shade was opened the hour before.'))
-  panel.append(key)
+  panel.append(head, key)
+
+  const more = document.createElement('details')
+  more.className = 'sc-more'
+  more.open = wasOpen
+  const summary = document.createElement('summary')
+  summary.textContent = 'What the colours mean'
+  more.append(summary, colourKey(now))
+  more.append(node('div', 'color:var(--dim);margin-top:6px;font-size:12px', 'The hands show the time. A dot on the rim marks the minute a PR was opened, for the last 60 minutes, coloured by where it stands now. The dial is shaded in two colours that swap each hour, so a dot in the older shade was opened the hour before.'))
+  panel.append(more)
 }
 
 const rotate = (panel: HTMLElement, selector: string, angle: number): void => {
@@ -138,8 +154,10 @@ function tick(): void {
 /** The panel for the dashboard. `recent` says which PRs to draw, and is asked again whenever the clock redraws. */
 export function clockPanel(recent: () => RecentPr[] | undefined): HTMLElement {
   source = recent
-  const panel = node('div', 'display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin:8px 0 16px;padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card)')
+  const panel = node('div', '')
   panel.setAttribute('class', 'ship-clock')
+  panel.setAttribute('aria-label', 'Ship clock: PRs opened in the last hour')
+  panel.setAttribute('role', 'region')
   render(panel)
   timer ??= window.setInterval(tick, 1000)
   return panel

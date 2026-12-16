@@ -1,0 +1,52 @@
+#!/bin/sh
+# Shipwatch server: create the system user and data folder, register the unit. Re-runnable; holds no app code.
+set -e
+
+USER_NAME=shipwatch
+DATA_DIR=/var/lib/shipwatch
+ENV_FILE=/etc/shipwatch/server.env
+UNIT=shipwatch-server.service
+
+case "$1" in
+  configure)
+    if ! getent passwd "$USER_NAME" >/dev/null 2>&1; then
+      if command -v adduser >/dev/null 2>&1; then
+        adduser --system --group --quiet --home "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin \
+          --gecos "Shipwatch server" "$USER_NAME"
+      else
+        useradd --system --user-group --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
+      fi
+    fi
+
+    install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA_DIR"
+
+    # The settings file holds the GitHub token: root writes it, the service reads it, nobody else.
+    if [ -f "$ENV_FILE" ]; then
+      chgrp "$USER_NAME" "$ENV_FILE" 2>/dev/null || true
+      chmod 0640 "$ENV_FILE" 2>/dev/null || true
+    fi
+
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload || true
+      if [ -z "$2" ]; then
+        # First install: enable it for boot but do not start it. It cannot read GitHub until a token is set.
+        systemctl enable "$UNIT" >/dev/null 2>&1 || true
+        echo "Shipwatch server installed (not started)." >&2
+        echo "  1. Put the GitHub token in $ENV_FILE (as root; see the comments in it)." >&2
+        echo "  2. Start it:                          sudo systemctl start $UNIT" >&2
+        echo "  3. Publish it to your tailnet only:   sudo tailscale serve --bg --https=8780 http://127.0.0.1:8780   (never tailscale funnel)" >&2
+      else
+        # Upgrade: pick up the new program if it was running; a stopped service stays stopped.
+        systemctl try-restart "$UNIT" || true
+      fi
+    fi
+    ;;
+  abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+  *)
+    echo "postinst called with unknown argument '$1'" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

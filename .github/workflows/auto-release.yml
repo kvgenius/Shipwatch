@@ -39,6 +39,7 @@ jobs:
       contents: read
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      server: ${{ steps.filter.outputs.server }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,11 +53,20 @@ jobs:
               - 'src/core/**'
               - 'src/report/**'
               - 'scripts/build-report.mjs'
+            server:
+              - 'server/**'
+              - 'deploy/**'
+              - 'assets/logo.png'
+              # The server imports the app's collectors and the core. Keep in step with what server/ imports.
+              - 'app/src/**'
+              - 'src/core/**'
+              - 'src/report/**'
+              - 'scripts/build-report.mjs'
 
   plugin:
     needs: version
     if: ${{ needs.version.outputs.new_tag != '' }}
-    uses: gerp93/KVG_Standards/.github/workflows/release-claude-plugin.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-claude-plugin.yml@main
     with:
       version: ${{ needs.version.outputs.new_tag }}
       plugin_name: shipwatch # as listed in .claude-plugin/marketplace.json
@@ -67,10 +77,32 @@ jobs:
     # After the plugin job, which creates the release the installers are added to.
     needs: [version, changes, plugin]
     if: ${{ needs.version.outputs.new_tag != '' && needs.changes.outputs.app == 'true' }}
-    uses: gerp93/KVG_Standards/.github/workflows/release-electron.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-electron.yml@main
     with:
       version: ${{ needs.version.outputs.new_tag }}
       app_dir: app
       skip_release_notes: true # the plugin job wrote the release text
+    permissions:
+      contents: write
+
+  server:
+    # The headless server as a .deb with a systemd unit (KVG_Standards: node-service-deb.md), only when the push
+    # touched it or code it shares. After the plugin job, which creates the release the package is added to.
+    needs: [version, changes, plugin]
+    if: ${{ needs.version.outputs.new_tag != '' && needs.changes.outputs.server == 'true' }}
+    uses: kvgenius/KVG_Standards/.github/workflows/release-node-deb.yml@main
+    with:
+      version: ${{ needs.version.outputs.new_tag }}
+      package_name: shipwatch-server
+      command_name: shipwatch-server
+      description: Shipwatch server, GitHub builds and pull requests on one page (no desktop app needed)
+      build_command: cd server && npm ci && npm run build
+      bundle: server/dist/shipwatch-server.cjs
+      install_map: |
+        assets/logo.png /usr/lib/shipwatch-server/assets/logo.png
+        deploy/shipwatch-server.service /usr/lib/systemd/system/shipwatch-server.service
+        deploy/shipwatch-server.env /etc/shipwatch/server.env 0640
+      conffiles: /etc/shipwatch/server.env
+      scripts_dir: deploy/debian
     permissions:
       contents: write

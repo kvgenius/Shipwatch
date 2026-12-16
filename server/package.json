@@ -1,0 +1,18 @@
+{
+  "name": "shipwatch-server",
+  "version": "0.1.0",
+  "description": "Shipwatch without a window: serves the report over HTTP for a Linux machine (a .deb with a systemd unit).",
+  "private": true,
+  "license": "AGPL-3.0",
+  "author": "gerp93",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node build.mjs --tests && node --test \"dist-test/*.spec.js\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "0.25.5",
+    "typescript": "^5.7.0"
+  }
+}
