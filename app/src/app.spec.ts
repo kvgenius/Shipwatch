@@ -65,6 +65,11 @@ test('settings default sensibly, take the owner and token from the environment, 
   assert.equal(set.staleDays, 14)
   assert.deepEqual(set.ignore, ['A'])
   assert.deepEqual(set.aiNames, ['Gemini'])
+  assert.deepEqual([none.subscriptionPrice, none.billingDay], [20, 14])
+  const billed = readConfig({ subscriptionPrice: 100, billingDay: 3 }, {})
+  assert.deepEqual([billed.subscriptionPrice, billed.billingDay], [100, 3])
+  assert.equal(readConfig({ billingDay: 40, subscriptionPrice: -5 }, {}).billingDay, 14)
+  assert.equal(readConfig({ subscriptionPrice: -5 }, {}).subscriptionPrice, 0)
   assert.equal(readConfig('nonsense', {}).count, 40)
 })
 

@@ -111,7 +111,7 @@ async function loadStatsInBackground(deps: CollectDeps, read: DashboardRead): Pr
       start,
       sendPartial,
     )
-    toPage(setStatsScript({ prs: stats.prs, repos: stats.repos, you: stats.you }))
+    toPage(setStatsScript({ prs: stats.prs, repos: stats.repos, you: stats.you, coveredFrom: stats.coveredFrom }))
     statsStatus = error ? { state: 'error', text: error } : null
     toPage(setStatusScript(statsStatus))
     if (error) win?.setTitle(`Shipwatch - stats incomplete: ${error}`.slice(0, 120))
@@ -168,7 +168,8 @@ async function showReport(
   const data: ReportData = {
     generatedAt: what.at,
     board: { owner: what.owner, repos: what.repos },
-    stats: { prs: saved.prs, repos: saved.repos, you: saved.you },
+    stats: { prs: saved.prs, repos: saved.repos, you: saved.you, coveredFrom: saved.coveredFrom },
+    billing: { priceUsd: deps.config.subscriptionPrice, renewalDay: deps.config.billingDay },
     statsStatus: isLoadingStats ? (statsStatus ?? undefined) : undefined,
     boardStatus: what.boardStatus,
     recentPrs: what.recent,

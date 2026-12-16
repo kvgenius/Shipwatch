@@ -67,6 +67,18 @@
       "description": "Most fix prompts to queue in 24 hours across all open sessions, so a failure that can't be fixed doesn't loop.",
       "default": 5
     },
+    "subscriptionPrice": {
+      "type": "number",
+      "title": "Claude subscription price (per payment period, in dollars)",
+      "description": "What one payment period of your Claude subscription costs. Stats uses it to show cost per merged PR and lines per dollar. Defaults to 20, the Claude Pro plan. Set 0 to show counts without a cost.",
+      "default": 20
+    },
+    "billingDay": {
+      "type": "number",
+      "title": "Subscription renewal day (1-31)",
+      "description": "The day of the month your Claude subscription bills. A payment period runs from one such day to the next; a month without that day renews on its last day. Defaults to 14.",
+      "default": 14
+    },
     "aiNames": {
       "type": "string",
       "title": "Extra AI names",

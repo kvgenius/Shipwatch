@@ -9,6 +9,7 @@
 import { REPORT_CLIENT_JS } from './reportClient.generated'
 import { THEMES_CSS } from './themes.generated'
 import type { ApiLimits } from './budget'
+import type { Billing } from './value'
 import type { Board, RecentPr, RepoEffort, StatsBoard } from './types'
 
 /**
@@ -27,7 +28,12 @@ export type ReportData = {
   /** Epoch ms the data was taken; the page's date ranges count back from here, and it says so when it is old. */
   generatedAt: number
   board: Pick<Board, 'owner' | 'repos'>
-  stats: Pick<StatsBoard, 'prs' | 'repos' | 'you'>
+  stats: Pick<StatsBoard, 'prs' | 'repos' | 'you'> & {
+    /** The date (YYYY-MM-DD) the merged-PR history held starts, so the value view can say when a period is only partly covered. */
+    coveredFrom?: string
+  }
+  /** The subscription's price and renewal day from the settings; the page can override both and remembers its own. */
+  billing?: Partial<Billing>
   /** Set while the stats are still loading (or failed part way); the Stats tab says so. */
   statsStatus?: StatsStatus
   /** Set while the dashboard shown is a saved one being updated (or the update failed); a banner says so. */

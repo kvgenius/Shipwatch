@@ -12,6 +12,7 @@ import type { ReportData } from '../core/report'
 import { THEME_IDS } from '../core/themes.generated'
 import { RANGES, YOU, actorLabel, aggregate, aisIn, bucketFor, commitSeries, compact, earliestKnown, hiddenInView, humansIn, rangeLabel, rangeSince, reposCreatedSince } from '../core/stats'
 import type { Level, PrView, RepoView, StatsMode } from '../core/types'
+import { DEFAULT_BILLING, cleanRenewalDay, costPerPr, dollars, elapsedFraction, isCovered, linesChanged, linesPerDollar, periodDays, recentPeriods, valueIn } from '../core/value'
 import { clockPanel } from './clockPanel'
 
 const data = (window as unknown as { SHIPWATCH_DATA: ReportData }).SHIPWATCH_DATA
@@ -91,6 +92,27 @@ function rememberDrafts(on: boolean): void {
     // Not remembered; still applied for this page.
   }
 }
+
+// The subscription's price and renewal day: the settings give the starting values, and what is typed into the page
+// is remembered here (when storage is available) and wins over them.
+const BILLING_KEY = 'shipwatch-billing'
+type BillingChoice = { priceUsd?: number; renewalDay?: number }
+function storedBilling(): BillingChoice {
+  try {
+    const v = JSON.parse(localStorage.getItem(BILLING_KEY) ?? '{}') as BillingChoice
+    return { priceUsd: typeof v.priceUsd === 'number' && v.priceUsd >= 0 ? v.priceUsd : undefined, renewalDay: cleanRenewalDay(v.renewalDay) }
+  } catch {
+    return {}
+  }
+}
+function rememberBilling(choice: BillingChoice): void {
+  try {
+    localStorage.setItem(BILLING_KEY, JSON.stringify(choice))
+  } catch {
+    // Not remembered; still applied for this page.
+  }
+}
+let billingChoice: BillingChoice = storedBilling()
 
 type Child = Node | string | null | false | undefined
 
@@ -399,6 +421,119 @@ function prsOverTime(agg: ReturnType<typeof aggregate>, sinceMs: number, color: 
   )
 }
 
+// ---- What the subscription got you -------------------------------------------------------------------------
+
+/**
+ * The Claude subscription against what shipped: for each payment period (renewal day to renewal day), the merged PRs,
+ * commits and lines that Claude is named on, and what that came to per dollar. The period list ignores the range and
+ * repo filters above it: a payment period is the range here.
+ */
+function valueSection(): HTMLElement {
+  const priceUsd = billingChoice.priceUsd ?? data.billing?.priceUsd ?? DEFAULT_BILLING.priceUsd
+  const renewalDay = billingChoice.renewalDay ?? cleanRenewalDay(data.billing?.renewalDay) ?? DEFAULT_BILLING.renewalDay
+  const save = (next: BillingChoice) => {
+    billingChoice = { ...billingChoice, ...next }
+    rememberBilling(billingChoice)
+    draw()
+  }
+  const inputs = el(
+    'div',
+    { class: 'row wrap' },
+    el(
+      'label',
+      { class: 'check' },
+      'Price per period $',
+      el('input', {
+        class: 'search',
+        type: 'number',
+        min: '0',
+        step: '0.01',
+        value: String(priceUsd),
+        style: 'min-width:0;width:80px',
+        onchange: (e: Event) => {
+          const n = Number((e.target as HTMLInputElement).value)
+          save({ priceUsd: Number.isFinite(n) && n >= 0 ? n : priceUsd })
+        },
+      }),
+    ),
+    el(
+      'label',
+      { class: 'check' },
+      'Renews on day',
+      el('input', {
+        class: 'search',
+        type: 'number',
+        min: '1',
+        max: '31',
+        step: '1',
+        placeholder: '1-31',
+        value: renewalDay === undefined ? '' : String(renewalDay),
+        style: 'min-width:0;width:70px',
+        onchange: (e: Event) => save({ renewalDay: cleanRenewalDay((e.target as HTMLInputElement).value) }),
+      }),
+      ' of the month',
+    ),
+  )
+  const head = el('h3', {}, 'Claude subscription value', el('span', { class: 'dim' }, ' · per payment period, Claude-attributed work only'))
+  if (renewalDay === undefined) {
+    return el('div', {}, head, inputs, el('p', { class: 'dim' }, 'Enter the day of the month your subscription renews (the day of your last bill) to see what each payment period produced.'))
+  }
+  const now = data.generatedAt
+  const periods = recentPeriods(now, renewalDay, 7)
+  const held = data.stats.prs.reduce((min, p) => (p.mergedAt < min ? p.mergedAt : min), '9999')
+  const coveredFrom = data.stats.coveredFrom || (data.stats.prs.length > 0 ? held.slice(0, 10) : undefined)
+  const loading = data.statsStatus?.state === 'loading'
+  const rows = periods.map((p, i) => ({ p, v: valueIn(data.stats.prs, p), current: i === 0, partial: !isCovered(p, coveredFrom) || (loading && i > 0) }))
+  const cur = rows[0]!
+  const fmt = (n: number | undefined, f: (x: number) => string): string => (n === undefined ? '-' : f(n))
+  const perPr = (r: (typeof rows)[number]) => fmt(costPerPr(r.v, priceUsd), dollars)
+  const perDollar = (r: (typeof rows)[number]) => fmt(linesPerDollar(r.v, priceUsd), n => compact(Math.round(n)))
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  const tile = (n: string, label: string) => el('div', { class: 'tile' }, el('div', { class: 'big' }, n), el('div', { class: 'dim' }, label))
+  const pct = Math.round(elapsedFraction(cur.p, now) * 100)
+  return el(
+    'div',
+    {},
+    head,
+    inputs,
+    el(
+      'div',
+      { class: 'tiles' },
+      tile(String(cur.v.prs), 'PRs merged this period'),
+      tile(`+${compact(cur.v.adds)} −${compact(cur.v.dels)}`, 'lines changed this period'),
+      tile(perPr(cur), 'per merged PR'),
+      tile(perDollar(cur), 'lines changed per $'),
+    ),
+    el('p', { class: 'dim' }, `This period: ${day(cur.p.start)} to ${day(cur.p.end - 1)} (${pct}% through its ${periodDays(cur.p)} days)${priceUsd > 0 ? `, ${dollars(priceUsd)} per period` : ''}. The cost per PR and per line is the whole period's price, so it falls as the period fills.`),
+    el(
+      'table',
+      {},
+      el(
+        'thead',
+        {},
+        el('tr', {}, el('th', {}, 'Period'), el('th', {}, 'PRs'), el('th', {}, 'Commits'), el('th', {}, 'Lines'), el('th', {}, 'Per PR'), el('th', {}, 'Lines per $')),
+      ),
+      el(
+        'tbody',
+        {},
+        ...rows.map(r =>
+          el(
+            'tr',
+            {},
+            el('td', {}, `${day(r.p.start)} to ${day(r.p.end - 1)}`, r.current ? el('span', { class: 'dim' }, ' · now') : null, r.partial ? el('span', { class: 'dim', title: 'The merged-PR history held does not cover all of this period (or is still loading), so these figures are low.' }, ' · partial') : null),
+            el('td', {}, String(r.v.prs)),
+            el('td', {}, compact(r.v.commits)),
+            el('td', {}, `+${compact(r.v.adds)} −${compact(r.v.dels)} (${compact(linesChanged(r.v))})`),
+            el('td', {}, perPr(r)),
+            el('td', {}, perDollar(r)),
+          ),
+        ),
+      ),
+    ),
+    el('p', { class: 'dim' }, 'Counts PRs with at least one commit attributed to Claude, and those commits\' lines, by the PR\'s merge date (UTC). Work that was not committed with a Claude author or Co-Authored-By line is not counted.'),
+  )
+}
+
 // ---- Stats still loading -----------------------------------------------------------------------------------
 // The app shows the dashboard first and reads the long stats history afterwards, handing the page what it has
 // as it arrives (see `shipwatchLive` at the end). Until then the Stats tab says what is going on.
@@ -691,6 +826,7 @@ function stats(): HTMLElement {
           ),
         )
       : null,
+    valueSection(),
     agg.mixed > 0 ? el('p', { class: 'dim' }, `${agg.mixed} PR${agg.mixed === 1 ? ' has' : 's have'} commits from more than one of the above.`) : null,
     el('p', { class: 'dim small' }, "Attributed by each commit's author and Co-Authored-By lines, not by who typed the code. Lines are added and removed in commits, so a commit that rewrites an earlier one counts again."),
     agg.days.length > 0 ? commitsOverTime(agg, sinceMs, color) : null,
