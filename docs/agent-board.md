@@ -20,3 +20,27 @@ Built in this repo (the ShipWatch server, `server/`):
 
 Not in this repo, so not built here: the `board_*` tools inside kvg-mcp-gateway (they call the API above), the controller integration,
 and the open questions (how ShipWatch wakes a PC session, the swap threshold, archiving Done). Nothing here has been deployed.
+
+## Launching a worker (for a manager)
+
+A worker is an ordinary Claude Code session started with these environment variables (set them on the launch, never in a file in git):
+
+| Variable | Meaning |
+| --- | --- |
+| `SHIPWATCH_BOARD_CARD` | the card id. Without it the hooks do nothing: this is what makes a session a worker |
+| `SHIPWATCH_BOARD_REPO` | the repo the worker is scoped to (must own the card's lane) |
+| `SHIPWATCH_BOARD_AGENT` | the worker's name |
+| `SHIPWATCH_BOARD_URL` | the Shipwatch server, e.g. `http://127.0.0.1:8780` |
+| `SHIPWATCH_BOARD_TOKEN` | the board token (same value as on the server) |
+| `SHIPWATCH_BOARD_HANDOFF` | optional: path to a JSON file `{done, instructions, left, links, needsOwner}` the worker writes before finishing; the Stop hook posts it. Without it the card gets a "no written handoff" note marked needs-owner |
+
+The hooks come from the Shipwatch plugin, so the plugin must be installed in the worker's Claude Code.
+
+## Setup checklist (the owner's own steps)
+
+1. On the server, set `SHIPWATCH_BOARD_TOKEN` by editing the server's env file as root. Never put it in chat or git. Without it the agent door stays shut.
+2. Deploy the Shipwatch server to the Holocron.
+3. Install the `board_*` tools in kvg-mcp-gateway (built separately there) with the same token.
+4. Install or update the Shipwatch plugin where workers run, so the hooks are registered.
+
+Not verified: the hook registration in a live Claude Code session, and everything against a deployed server. The script is tested against a local fake server only.
