@@ -9,6 +9,7 @@
 import { REPORT_CLIENT_JS } from './reportClient.generated'
 import { THEMES_CSS } from './themes.generated'
 import type { ApiLimits } from './budget'
+import type { CatalogData } from './catalog'
 import type { Subscription } from './value'
 import type { Board, RecentPr, RepoEffort, StatsBoard } from './types'
 
@@ -56,6 +57,13 @@ export type ReportData = {
    * `window.shipwatchBoard`). The app and the Claude pane have no board and leave it out, so they show no such tab.
    */
   agentBoard?: boolean
+  /**
+   * The repo catalog (every repo the account can see, with the user's notes): shows a Catalog tab. Only a host that keeps it
+   * supplies this (the app); the others leave it out and show no such tab. Editing needs the host's `window.shipwatch`.
+   */
+  catalog?: CatalogData
+  /** How reading the catalog from GitHub is going; absent when it is idle. */
+  catalogStatus?: StatsStatus
 }
 
 const BS = String.fromCharCode(92)
