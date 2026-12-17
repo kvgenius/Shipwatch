@@ -11,6 +11,8 @@ import { pathToFileURL } from 'node:url'
 import type { InfraVerdicts } from '../../src/core/boardService'
 import { pace } from '../../src/core/budget'
 import type { ApiLimits, Budget } from '../../src/core/budget'
+import { CATALOG_FRESH_MS, loadCatalog, saveRepoMeta, syncCatalog } from '../../src/core/catalogService'
+import { connect } from '../../src/core/github'
 import { boardLag, fetchRecentPrs } from '../../src/core/recent'
 import { renderReport } from '../../src/core/report'
 import type { BoardStatus, ReportData, StatsStatus } from '../../src/core/report'
@@ -21,7 +23,7 @@ import { HOUR_MS, RateLimited, collectDashboard, collectStats, loadSavedDashboar
 import type { CollectDeps, DashboardRead } from './collect'
 import { readConfig } from './config'
 import { readEffort, transcriptsDir } from './effort'
-import { setApiScript, setBoardScript, setBoardStatusScript, setEffortScript, setNextRefreshScript, setRecentScript, setStatsScript, setStatusScript, throttled } from './live'
+import { setApiScript, setBoardScript, setCatalogScript, setBoardStatusScript, setEffortScript, setNextRefreshScript, setRecentScript, setStatsScript, setStatusScript, throttled } from './live'
 import { closeFromReport, mergeFromReport } from './merge'
 import { errorPage, isSafeExternalUrl, loadingPage, progressFraction } from './pages'
 import { checkForUpdatesNow, setupAutoUpdater } from './updates'
@@ -144,6 +146,39 @@ async function loadEffortInBackground(repoNames: readonly string[]): Promise<voi
   }
 }
 
+/**
+ * The repo catalog: every repo the account can see, read from GitHub in the background and kept in its own file
+ * (catalog.json) with the user's notes. One read at a time; the page is told how it goes.
+ */
+let isSyncingCatalog = false
+const catalogStore = (): FileStore => new FileStore(userFile('catalog.json'))
+async function syncCatalogInBackground(): Promise<{ ok: boolean; message: string }> {
+  if (isSyncingCatalog) return { ok: true, message: 'Already reading your repositories.' }
+  isSyncingCatalog = true
+  const store = catalogStore()
+  try {
+    const held = await loadCatalog(store)
+    toPage(setCatalogScript(held, { state: 'loading', text: 'Reading your repositories from GitHub...' }))
+    const access = lastRead?.access ?? (await connect(nodeIO(), (await loadConfig()).token))
+    const done = await syncCatalog({
+      io: nodeIO(),
+      access,
+      store,
+      now: Date.now(),
+      onPage: n => toPage(setCatalogScript(held, { state: 'loading', text: `Reading your repositories from GitHub: ${n} so far...` })),
+    })
+    toPage(setCatalogScript(done, null))
+    return { ok: true, message: `Read ${done.repos.length} repositories.` }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    // What is held stays on screen; the page says why it is not current.
+    toPage(setCatalogScript(await loadCatalog(store), { state: 'error', text: message }))
+    return { ok: false, message }
+  } finally {
+    isSyncingCatalog = false
+  }
+}
+
 /** True once the report is on screen: from then on, updates happen behind it and never replace it with a loading screen. */
 let reportShown = false
 let lastRead: DashboardRead | undefined
@@ -174,6 +209,7 @@ async function showReport(
     boardStatus: what.boardStatus,
     recentPrs: what.recent,
     effort: lastEffort,
+    catalog: await loadCatalog(catalogStore()),
     api: lastApi,
     nextRefreshAt,
     logo: await readLogo(),
@@ -261,6 +297,7 @@ async function refresh(): Promise<void> {
     }
     startLiveTimers()
     noteBudget(read.budget)
+    if (!isSyncingCatalog && Date.now() - (await loadCatalog(catalogStore())).syncedAt >= CATALOG_FRESH_MS) void syncCatalogInBackground()
     if (!isLoadingStats && shouldLoadStats()) void loadStatsInBackground({ ...deps, onProgress: undefined }, read)
     scheduleRefresh(pace(read.budget, Date.now(), REFRESH_MS).delayMs)
   } catch (err) {
@@ -382,6 +419,20 @@ function setupMerge(): void {
   register('shipwatch:close', 'Close', closeFromReport)
 }
 
+/** The report's Catalog tab: keeping a repo's notes, and reading the repos from GitHub now. Only the report may ask. */
+function setupCatalog(): void {
+  const fromReport = (event: Electron.IpcMainInvokeEvent): boolean => event.senderFrame?.url === pathToFileURL(userFile('report.html')).href
+  ipcMain.handle('shipwatch:catalog-save', async (event, id: unknown, meta: unknown) => {
+    if (!fromReport(event)) return { ok: false, message: 'Only the report can save notes.' }
+    try {
+      return { ok: true, catalog: await saveRepoMeta(catalogStore(), id, meta) }
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  ipcMain.handle('shipwatch:catalog-sync', async event => (fromReport(event) ? syncCatalogInBackground() : { ok: false, message: 'Only the report can ask for this.' }))
+}
+
 /**
  * The banners' "Fetch now": do what is waiting to be retried right away. A dashboard update that GitHub refused is
  * tried again now instead of at the reset time, a stats load paused to keep the allowance reserve goes on at once,
@@ -452,6 +503,7 @@ if (!app.requestSingleInstanceLock()) {
     setupMenu()
     setupMerge()
     setupFetchNow()
+    setupCatalog()
     createWindow()
     void refresh()
     setupAutoUpdater(() => win)

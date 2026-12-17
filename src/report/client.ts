@@ -14,6 +14,8 @@ import { RANGES, YOU, actorLabel, aggregate, aisIn, bucketFor, commitSeries, com
 import type { Level, PrView, RepoView, StatsMode } from '../core/types'
 import { DEFAULT_BILLING, DEFAULT_SUBSCRIPTIONS, cleanRenewalDay, costPerPr, dollars, elapsedFraction, isCovered, linesChanged, linesPerDollar, parseSubscriptions, periodDays, recentPeriods, valueIn } from '../core/value'
 import type { Subscription } from '../core/value'
+import { catalogPanel } from './catalogPanel'
+import type { CatalogPanel } from './catalogPanel'
 import { clockPanel } from './clockPanel'
 
 const data = (window as unknown as { SHIPWATCH_DATA: ReportData }).SHIPWATCH_DATA
@@ -44,7 +46,7 @@ const STEP_NAMES = ['PR', 'Build', 'Merged', 'Released']
 type Sort = { key: string; dir: 1 | -1 }
 
 type State = {
-  view: 'dashboard' | 'stats' | 'builds' | 'agentboard' | 'settings'
+  view: 'dashboard' | 'stats' | 'builds' | 'catalog' | 'agentboard' | 'settings'
   range: (typeof RANGES)[number]
   mode: StatsMode
   humans: StatsMode
@@ -176,6 +178,19 @@ const showView = (view: State['view']): void => {
     }
   }
   draw()
+}
+
+/** What the app offers the page for the catalog (its own `window.shipwatch`); a host without it shows the notes read-only. */
+type Bridge = {
+  saveCatalogMeta?: (id: string, meta: unknown) => Promise<{ ok: boolean; message?: string; catalog?: NonNullable<ReportData['catalog']> }>
+  syncCatalog?: () => Promise<{ ok: boolean; message?: string }>
+}
+/** Kept between redraws, so its search, filters and open notes survive a redraw of the rest of the page. */
+let catalogView: CatalogPanel | undefined
+const catalog = (): HTMLElement => {
+  const bridge = (window as unknown as { shipwatch?: Bridge }).shipwatch ?? {}
+  catalogView ??= catalogPanel(data.catalog!, { save: bridge.saveCatalogMeta, sync: bridge.syncCatalog })
+  return catalogView.element
 }
 
 /** The board's own script (the host adds it) draws into this box; it is empty when the host's script is missing. */
@@ -1114,13 +1129,14 @@ function draw(): void {
       tab('Dashboard', state.view === 'dashboard', () => showView('dashboard')),
       tab('Stats', state.view === 'stats', () => showView('stats'), statsLoading ? el('span', { class: 'busy', role: 'img', title: 'Still loading', 'aria-label': 'still loading' }) : null),
       tab('Builds', state.view === 'builds', () => showView('builds')),
+      ...(data.catalog ? [tab('Catalog', state.view === 'catalog', () => showView('catalog'))] : []),
       // The server's Agent Board: a tab like the others, drawn by the host's script into this same page.
       ...(data.agentBoard ? [tab('Agent Board', state.view === 'agentboard', () => showView('agentboard'))] : []),
       tab('Settings', state.view === 'settings', () => showView('settings')),
     ),
     ticker(),
     ...(data.boardStatus || data.statsStatus ? [statusBanner()!] : []),
-    state.view === 'agentboard' ? agentBoard() : state.view === 'settings' ? settings() : state.view === 'dashboard' ? dashboard() : state.view === 'builds' ? builds() : stats(),
+    state.view === 'agentboard' ? agentBoard() : state.view === 'catalog' && data.catalog ? catalog() : state.view === 'settings' ? settings() : state.view === 'dashboard' ? dashboard() : state.view === 'builds' ? builds() : stats(),
   )
 }
 
@@ -1176,6 +1192,14 @@ window.addEventListener('resize', () => {
     data.generatedAt = generatedAt
     if (recent) data.recentPrs = recent
     draw()
+  },
+  /** The catalog was read again from GitHub (or changed): the tab takes it without being redrawn under the reader. */
+  setCatalog(next: NonNullable<ReportData['catalog']>, status: ReportData['catalogStatus'] | null): void {
+    const hadTab = !!data.catalog
+    data.catalog = next
+    data.catalogStatus = status ?? undefined
+    if (hadTab && catalogView) catalogView.update(next, status)
+    else draw()
   },
   /** How updating the dashboard is going; null once the dashboard on screen is current. */
   setBoardStatus(status: ReportData['boardStatus'] | null): void {

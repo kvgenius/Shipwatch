@@ -33,6 +33,9 @@ export const setNextRefreshScript = (at: number | null): string => call('setNext
 /** What is left of GitHub's allowances, for the readout in the header. */
 export const setApiScript = (api: ApiLimits): string => call('setApi', api)
 
+/** The repo catalog (read again, or changed), and how reading it is going (`null` when idle). */
+export const setCatalogScript = (catalog: NonNullable<ReportData['catalog']>, status: ReportData['catalogStatus'] | null): string => call('setCatalog', catalog, status)
+
 /** Passes a value on at most once every `ms`, dropping the ones between (the next call after the gap sends the latest). */
 export const throttled = <T>(ms: number, send: (value: T) => void, clock: () => number = Date.now): ((value: T) => void) => {
   let last = Number.NEGATIVE_INFINITY
