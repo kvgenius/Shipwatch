@@ -257,3 +257,27 @@ export const engineEffortHost = (engine: EffortEngine): EffortHost => {
     },
   }
 }
+
+/** How many repos an uploaded effort table may hold; more is refused, not cut short. */
+export const MAX_EFFORT_REPOS = 2000
+
+/**
+ * An effort table that arrived from elsewhere (the desktop app sends this computer's numbers to the server), kept only
+ * if every entry is a repo name with finite, non-negative numbers. Anything else is refused whole (undefined), so a bad
+ * upload never replaces good numbers with half of them.
+ */
+export const cleanEffort = (v: unknown): Record<string, RepoEffort> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const entries = Object.entries(v as Record<string, unknown>)
+  if (entries.length > MAX_EFFORT_REPOS) return undefined
+  const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : undefined)
+  const out: Record<string, RepoEffort> = {}
+  for (const [name, raw] of entries) {
+    if (!/^[\w.-]{1,100}$/.test(name) || !raw || typeof raw !== 'object') return undefined
+    const r = raw as Record<string, unknown>
+    const activeMs = num(r.activeMs), sessions = num(r.sessions), tokens = num(r.tokens), firstAt = num(r.firstAt), lastAt = num(r.lastAt)
+    if (activeMs === undefined || sessions === undefined || tokens === undefined || firstAt === undefined || lastAt === undefined) return undefined
+    out[name] = { activeMs, sessions, tokens, firstAt, lastAt }
+  }
+  return out
+}

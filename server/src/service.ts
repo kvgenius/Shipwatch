@@ -5,11 +5,13 @@
 
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { InfraVerdicts } from '../../src/core/boardService'
 import { pace } from '../../src/core/budget'
+import { CATALOG_FRESH_MS, importRepoMeta, loadCatalog, saveRepoMeta, syncCatalog } from '../../src/core/catalogService'
+import { cleanEffort } from '../../src/core/effort'
 import type { ApiLimits, Budget } from '../../src/core/budget'
 import type { IO } from '../../src/core/ports'
 import { boardLag, fetchRecentPrs } from '../../src/core/recent'
@@ -37,6 +39,8 @@ import { checkWrite, eventLine, iconFor, manifestJson, servePage, withHomeScreen
 const REFRESH_MS = 2 * 60_000
 const RETRY_AFTER_ERROR_MS = 5 * 60_000
 const MAX_BODY = 32_768
+/** Catalog notes (up to 20k characters a repo) and the effort table can be bigger than a button's request. */
+const MAX_BIG_BODY = 4 * 1024 * 1024
 
 /** What the service calls out to; tests replace these. */
 export type ServiceDeps = {
@@ -45,6 +49,8 @@ export type ServiceDeps = {
   now: () => number
   collectDashboard: typeof collectDashboard
   collectStats: typeof collectStats
+  /** Reads the account's repos into the catalog. */
+  syncCatalog: typeof syncCatalog
   mergeFromReport: typeof mergeFromReport
   closeFromReport: typeof closeFromReport
   /** Turn the timers off (tests drive the loop by hand). */
@@ -59,6 +65,7 @@ export const realDeps = (env: Record<string, string | undefined>): ServiceDeps =
   now: Date.now,
   collectDashboard,
   collectStats,
+  syncCatalog,
   mergeFromReport,
   closeFromReport,
   timers: true,
@@ -98,6 +105,56 @@ export function createService(settings: ServerSettings, deps: ServiceDeps): Serv
   let lastError: string | undefined
   /** PR changes (`repo#number:state`) the clock showed before the list did, already answered with an early read. */
   const chasedLag = new Set<string>()
+
+  // The repo catalog (every repo the account can see, with the owner's notes) and the session time and tokens per repo
+  // that the desktop app sends from its computer: both kept in the data folder, so every screen shows the same.
+  const catalogStore = new FileStore(file('catalog.json'))
+  let isSyncingCatalog = false
+  let catalogStatus: StatsStatus | null = null
+  let effort: ReportData['effort']
+  const loadEffort = async (): Promise<ReportData['effort']> => {
+    if (effort) return effort
+    try {
+      effort = cleanEffort(JSON.parse(await readFile(file('effort.json'), 'utf8')))
+    } catch {
+      // Nothing sent yet: the Builds tab shows what GitHub holds.
+    }
+    return effort
+  }
+  const saveEffort = async (next: NonNullable<ReportData['effort']>): Promise<void> => {
+    const tmp = file('effort.json.tmp')
+    await writeFile(tmp, JSON.stringify(next), 'utf8')
+    await rename(tmp, file('effort.json'))
+    effort = next
+  }
+
+  async function syncCatalogInBackground(): Promise<{ ok: boolean; message: string }> {
+    if (isSyncingCatalog) return { ok: true, message: 'Already reading your repositories.' }
+    if (!lastRead) return { ok: false, message: 'Not connected to GitHub yet. Try again in a moment.' }
+    isSyncingCatalog = true
+    try {
+      const held = await loadCatalog(catalogStore)
+      catalogStatus = { state: 'loading', text: 'Reading your repositories from GitHub...' }
+      push('setCatalog', held, catalogStatus)
+      const done = await deps.syncCatalog({
+        io: deps.io,
+        access: lastRead.access,
+        store: catalogStore,
+        now: deps.now(),
+        onPage: n => push('setCatalog', held, (catalogStatus = { state: 'loading', text: `Reading your repositories from GitHub: ${n} so far...` })),
+      })
+      catalogStatus = null
+      push('setCatalog', done, null)
+      return { ok: true, message: `Read ${done.repos.length} repositories.` }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      catalogStatus = { state: 'error', text: message }
+      push('setCatalog', await loadCatalog(catalogStore), catalogStatus)
+      return { ok: false, message }
+    } finally {
+      isSyncingCatalog = false
+    }
+  }
 
   // The Agent Board: its state is loaded from the data folder before the first request that needs it, and saved after every change.
   let board: Board | undefined
@@ -185,6 +242,9 @@ export function createService(settings: ServerSettings, deps: ServiceDeps): Serv
       nextRefreshAt,
       logo: await readLogo(),
       agentBoard: true,
+      effort: await loadEffort(),
+      catalog: await loadCatalog(catalogStore),
+      catalogStatus: catalogStatus ?? undefined,
     }
     onScreen = { owner: saved.owner, prs: new Set(saved.repos.flatMap(r => r.prs.map(p => `${r.name}#${p.number}`))) }
     return servePage(renderReport(data), settings.allowActions)
@@ -255,6 +315,7 @@ export function createService(settings: ServerSettings, deps: ServiceDeps): Serv
       if (deps.timers) recentTimer ??= setInterval(() => void updateRecent(), 60_000)
       noteBudget(read.budget)
       if (!isLoadingStats && shouldLoadStats()) void loadStatsInBackground({ ...base, onProgress: undefined }, read)
+      if (!isSyncingCatalog && deps.now() - (await loadCatalog(catalogStore)).syncedAt >= CATALOG_FRESH_MS) void syncCatalogInBackground()
       scheduleRefresh(pace(read.budget, deps.now(), REFRESH_MS).delayMs)
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err)
@@ -323,13 +384,13 @@ export function createService(settings: ServerSettings, deps: ServiceDeps): Serv
     return { ok: true, message: 'Trying now.' }
   }
 
-  const readBody = (req: IncomingMessage): Promise<unknown> =>
+  const readBody = (req: IncomingMessage, max: number = MAX_BODY): Promise<unknown> =>
     new Promise(resolve => {
       let size = 0
       const chunks: Buffer[] = []
       req.on('data', (c: Buffer) => {
         size += c.length
-        if (size > MAX_BODY) req.destroy()
+        if (size > max) req.destroy()
         else chunks.push(c)
       })
       req.on('end', () => {
@@ -370,6 +431,34 @@ export function createService(settings: ServerSettings, deps: ServiceDeps): Serv
       }
     } else return false
     return true
+  }
+
+  /** The catalog's asks from the page (keep a repo's notes, read the repos now), bringing in the desktop app's old notes, and the desktop app's effort upload. */
+  async function dataRequest(path: string, body: unknown): Promise<{ ok: boolean; message?: string; catalog?: unknown; imported?: number }> {
+    const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+    try {
+      if (path === '/api/catalog/save') {
+        const catalog = await saveRepoMeta(catalogStore, b.id, b.meta)
+        push('setCatalog', catalog, catalogStatus)
+        return { ok: true, catalog }
+      }
+      if (path === '/api/catalog/sync') return await syncCatalogInBackground()
+      if (path === '/api/catalog/import') {
+        const { catalog, imported } = await importRepoMeta(catalogStore, b.meta)
+        if (imported > 0) push('setCatalog', catalog, catalogStatus)
+        return { ok: true, imported, message: `Brought in notes for ${imported} repositories.` }
+      }
+      if (path === '/api/effort') {
+        const next = cleanEffort(b.effort)
+        if (!next) return { ok: false, message: 'Not an effort table.' }
+        await saveEffort(next)
+        push('setEffort', next)
+        return { ok: true, message: `Kept session time for ${Object.keys(next).length} repositories.` }
+      }
+      return { ok: false, message: 'Not found.' }
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   /** The board's two doors: the page (acts as the owner, needs the page header) and the agent tools (need the board token). */
@@ -415,6 +504,19 @@ export function createService(settings: ServerSettings, deps: ServiceDeps): Serv
         clients.add(res)
         req.on('close', () => clients.delete(res))
         return
+      }
+      // The repo names the desktop app matches its Claude Code transcripts against before it sends the effort table.
+      if (req.method === 'GET' && path === '/api/repo-names') {
+        const tracked = lastRead ?? (await loadSavedDashboard(file('board.json')))
+        const base = await baseDeps()
+        const known = tracked ? (await savedStats(base, tracked.owner)).repos.map(r => r.name) : []
+        const listed = (await loadCatalog(catalogStore)).repos.map(r => r.name)
+        return sendJson(res, 200, { names: [...new Set([...(tracked?.repos.map(r => r.name) ?? []), ...known, ...listed])] })
+      }
+      if (path.startsWith('/api/catalog/') || path === '/api/effort') {
+        const verdict = checkWrite({ method: req.method ?? '', header: name => header(req, name) })
+        if (!verdict.ok) return sendJson(res, verdict.status, { ok: false, message: verdict.message })
+        return sendJson(res, 200, await dataRequest(path, await readBody(req, MAX_BIG_BODY)))
       }
       if (path === '/api/fetch-now' || path === '/api/merge' || path === '/api/close') {
         const verdict = checkWrite({ method: req.method ?? '', header: name => (Array.isArray(req.headers[name]) ? req.headers[name]![0] : (req.headers[name] as string | undefined)) })

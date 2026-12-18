@@ -28,7 +28,12 @@ const bridgeScript = (allowActions: boolean): string => `
       })
     }
   }
-  var bridge = { fetchNow: function () { return post('/api/fetch-now') } }
+  var bridge = {
+    fetchNow: function () { return post('/api/fetch-now') },
+    // The Catalog tab: keep a repo's notes on the server, and read the repos from GitHub now.
+    saveCatalogMeta: function (id, meta) { return post('/api/catalog/save', { id: id, meta: meta }) },
+    syncCatalog: function () { return post('/api/catalog/sync') }
+  }
   ${allowActions ? "bridge.mergePr = act('/api/merge'); bridge.closePr = act('/api/close')" : ''}
   window.shipwatch = bridge
   if (!window.EventSource) return

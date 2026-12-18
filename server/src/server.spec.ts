@@ -10,6 +10,13 @@ import type { ServiceDeps } from './service'
 import { readSettings } from './settings'
 import type { ServerSettings } from './settings'
 import { checkWrite, eventLine, iconFor, manifestJson, servePage, withHomeScreen } from './web'
+import { cleanCatalog, mergeRepos } from '../../src/core/catalog'
+import type { GhRepo } from '../../src/core/catalog'
+
+const ghRepo = (id: string): GhRepo => {
+  const [owner, name] = id.split('/') as [string, string]
+  return { id, owner, name, description: '', isPrivate: false, language: '', url: `https://github.com/${id}`, isArchived: false, isFork: false, pushedAt: 0, updatedAt: 0 } as unknown as GhRepo
+}
 
 test('settings: loopback only, sensible defaults, bad values refused with a plain message', () => {
   const s = readSettings({})
@@ -94,6 +101,13 @@ const stubs = (over: Partial<ServiceDeps> = {}): ServiceDeps => ({
   timers: false,
   collectDashboard: async () => ({ owner: 'octo', repos: [], access: { source: 'token', token: 't' } }),
   collectStats: async (_deps, _read, start) => ({ stats: start, error: null }) as Awaited<ReturnType<ServiceDeps['collectStats']>>,
+  // No GitHub in tests: the catalog sync files two made-up repos.
+  syncCatalog: async d => {
+    const held = cleanCatalog(await d.store.get('shipwatch.catalog'))
+    const next = { ...held, repos: mergeRepos(held.repos, [ghRepo('octo/alpha'), ghRepo('octo/beta')], d.now), syncedAt: d.now }
+    await d.store.set('shipwatch.catalog', next)
+    return next
+  },
   ...over,
 })
 
@@ -199,6 +213,59 @@ test('merge asks first, then does it only when the page repeats the request as c
     const second = (await (await post(`${base}/api/merge`, { repo: 'a', number: 1, confirmed: true })).json()) as { ok: boolean; message: string }
     assert.deepEqual(second, { ok: true, message: 'Merged.' })
     assert.equal(merged, 1)
+  } finally {
+    service.stop()
+  }
+})
+
+test('the catalog lives on the server: synced after a read, shown on the page, and the page can keep notes', async () => {
+  const { service, base } = await started()
+  try {
+    await service.refresh()
+    await new Promise(r => setTimeout(r, 50)) // the sync runs behind the read
+    const html = await (await fetch(base)).text()
+    assert.ok(html.includes('"id":"octo/alpha"'), 'the catalog is in the page, so it shows a Catalog tab')
+    assert.ok(html.includes("post('/api/catalog/save'"), 'the page can save notes to this server')
+    assert.equal((await post(`${base}/api/catalog/save`, { id: 'octo/alpha', meta: { notes: 'hi' } }, {})).status, 403, 'needs the page header')
+    const saved = (await (await post(`${base}/api/catalog/save`, { id: 'octo/alpha', meta: { notes: 'hi', tags: ['x'] } })).json()) as { ok: boolean }
+    assert.equal(saved.ok, true)
+    assert.ok((await (await fetch(base)).text()).includes('"notes":"hi"'), 'the note is kept and shown on the next load')
+    const bad = (await (await post(`${base}/api/catalog/save`, { id: 'not a repo', meta: {} })).json()) as { ok: boolean }
+    assert.equal(bad.ok, false)
+  } finally {
+    service.stop()
+  }
+})
+
+test('old desktop notes come in once, never over notes already on the server', async () => {
+  const { service, base } = await started()
+  try {
+    await service.refresh()
+    await post(`${base}/api/catalog/save`, { id: 'octo/alpha', meta: { notes: 'server' } })
+    const r = (await (await post(`${base}/api/catalog/import`, { meta: { 'octo/alpha': { notes: 'desktop' }, 'octo/beta': { notes: 'desktop beta' }, 'bad id': { notes: 'x' } } })).json()) as { ok: boolean; imported: number }
+    assert.deepEqual([r.ok, r.imported], [true, 1])
+    const html = await (await fetch(base)).text()
+    assert.ok(html.includes('"notes":"server"') && !html.includes('"notes":"desktop"'), 'the server copy wins')
+    assert.ok(html.includes('"notes":"desktop beta"'))
+  } finally {
+    service.stop()
+  }
+})
+
+test('the desktop app can send session time and tokens, and gets the repo names to match them against', async () => {
+  const { service, base } = await started()
+  try {
+    await service.refresh()
+    await new Promise(r => setTimeout(r, 50))
+    const names = (await (await fetch(`${base}/api/repo-names`)).json()) as { names: string[] }
+    assert.deepEqual(names.names.sort(), ['alpha', 'beta'])
+    const entry = { activeMs: 3_600_000, sessions: 2, tokens: 1234, firstAt: 1, lastAt: 2 }
+    assert.equal((await post(`${base}/api/effort`, { effort: { alpha: entry } }, {})).status, 403, 'needs the header')
+    const bad = (await (await post(`${base}/api/effort`, { effort: { alpha: { activeMs: -1 } } })).json()) as { ok: boolean }
+    assert.equal(bad.ok, false, 'a bad table is refused whole')
+    const ok = (await (await post(`${base}/api/effort`, { effort: { alpha: entry } })).json()) as { ok: boolean }
+    assert.equal(ok.ok, true)
+    assert.ok((await (await fetch(base)).text()).includes('"tokens":1234'), 'the Builds tab gets the numbers')
   } finally {
     service.stop()
   }
