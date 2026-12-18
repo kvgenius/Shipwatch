@@ -19,6 +19,8 @@ export type AppConfig = {
   aiNames: string[]
   /** Repo names to leave out. */
   ignore: string[]
+  /** The live Shipwatch server's address (config.json `liveUrl` or SHIPWATCH_LIVE_URL). When set, the app shows that server's page instead of building its own. */
+  liveUrl: string
 }
 
 const asString = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
@@ -37,5 +39,6 @@ export const readConfig = (file: unknown, env: Record<string, string | undefined
     subscriptions: parseSubscriptions(f.subscriptions) ?? DEFAULT_SUBSCRIPTIONS,
     aiNames: asStrings(f.aiNames),
     ignore: asStrings(f.ignore),
+    liveUrl: asString(env.SHIPWATCH_LIVE_URL) || asString(f.liveUrl),
   }
 }

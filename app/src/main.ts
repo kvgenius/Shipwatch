@@ -1,10 +1,12 @@
-// Shipwatch app: one window showing the report page the core builds (src/core/report.ts). This file is only
-// the Electron shell around it: it reads GitHub through the core, writes the page to the user-data folder,
-// and shows it. All of what is shown, and how the numbers are worked out, is in the core.
+// Shipwatch app: one window showing the report page. When a live server is set (config.json `liveUrl`), the window
+// shows that server's page, so the desktop and every other screen show the same thing; the app then only sends the
+// server what it alone can read (this computer's Claude Code session time) and, once, the catalog notes it used to keep.
+// With no live server it falls back to building the page itself: it reads GitHub through the core, writes the page to
+// the user-data folder, and shows it. All of what is shown, and how the numbers are worked out, is in the core.
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
-import { readFile, writeFile } from 'node:fs/promises'
+import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -24,6 +26,7 @@ import type { CollectDeps, DashboardRead } from './collect'
 import { readConfig } from './config'
 import { readEffort, transcriptsDir } from './effort'
 import { setApiScript, setBoardScript, setCatalogScript, setBoardStatusScript, setEffortScript, setNextRefreshScript, setRecentScript, setStatsScript, setStatusScript, throttled } from './live'
+import { EFFORT_UPLOAD_MS, LIVE_RETRY_MS, WRITE_HEADERS, isLivePage, liveOrigin, repoNamesFrom } from './liveSite'
 import { closeFromReport, mergeFromReport } from './merge'
 import { errorPage, isSafeExternalUrl, loadingPage, progressFraction } from './pages'
 import { checkForUpdatesNow, setupAutoUpdater } from './updates'
@@ -236,12 +239,77 @@ const scheduleRefresh = (ms: number): void => {
   setNextRefresh(Date.now() + ms)
 }
 
+/** The live server's origin while the window shows its page; '' when the app builds the page itself. */
+let liveOriginNow = ''
+let liveUrlNow = ''
+let liveRetry: NodeJS.Timeout | undefined
+let effortTimer: NodeJS.Timeout | undefined
+
+/** Shows the live server's page; when it cannot be reached, says so and tries again by itself. */
+async function showLive(): Promise<void> {
+  if (!win || !liveUrlNow) return
+  if (liveRetry) clearTimeout(liveRetry)
+  try {
+    await win.loadURL(liveUrlNow)
+    win.setTitle('Shipwatch')
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    await showHtml(errorPage(`Can't reach the live Shipwatch at ${liveOriginNow} (${why}).`, 'Check that this computer is on the tailnet. Shipwatch tries again every 30 seconds.')).catch(() => {})
+    liveRetry = setTimeout(() => void showLive(), LIVE_RETRY_MS)
+  }
+}
+
+/** Sends this computer's Claude Code session time and tokens per repo to the live server, for its Builds tab. */
+async function uploadEffort(): Promise<void> {
+  try {
+    const names = repoNamesFrom(await (await fetch(`${liveOriginNow}/api/repo-names`)).json())
+    if (names.length === 0) return
+    const effort = await readEffort(transcriptsDir(), names, userFile('effort.json'))
+    await fetch(`${liveOriginNow}/api/effort`, { method: 'POST', headers: WRITE_HEADERS, body: JSON.stringify({ effort }) })
+  } catch {
+    // Offline or the server is down: the next round sends it.
+  }
+}
+
+/** Once: the catalog notes this app kept before it showed the live server's page go to the server (never over notes already there). */
+async function importOldCatalog(): Promise<void> {
+  const marker = userFile('catalog.imported')
+  try {
+    await access(marker)
+    return
+  } catch {
+    // Not done yet.
+  }
+  try {
+    const held = await loadCatalog(catalogStore())
+    if (Object.keys(held.meta).length > 0) {
+      const res = await fetch(`${liveOriginNow}/api/catalog/import`, { method: 'POST', headers: WRITE_HEADERS, body: JSON.stringify({ meta: held.meta }) })
+      const json = (await res.json()) as { ok?: boolean; message?: string }
+      if (!json.ok) return
+      await writeFile(marker, `${new Date().toISOString()} ${json.message ?? ''}\n`, 'utf8')
+    } else {
+      await writeFile(marker, `${new Date().toISOString()} nothing to bring in\n`, 'utf8')
+    }
+  } catch {
+    // Tried again at the next start.
+  }
+}
+
+/** Live mode: the window shows the server's page; this computer only sends what the server cannot read itself. */
+function startLive(): void {
+  void showLive()
+  void importOldCatalog()
+  void uploadEffort()
+  effortTimer ??= setInterval(() => void uploadEffort(), EFFORT_UPLOAD_MS)
+}
+
 /**
  * Brings the window up to date. What the app already knows (the dashboard it saved last time and the stats
  * history on disk) goes on screen straight away; GitHub is read behind it, with a banner saying so, and the
  * page is updated when it arrives. The loading screen is only for a very first start, when nothing is saved.
  */
 async function refresh(): Promise<void> {
+  if (liveOriginNow) return showLive()
   if (isRefreshing || !win) return
   isRefreshing = true
   setNextRefresh(null)
@@ -346,8 +414,9 @@ function startLiveTimers(): void {
 }
 
 function stopTimers(): void {
-  for (const t of [refreshTimer, recentTimer]) if (t) clearTimeout(t)
-  refreshTimer = recentTimer = undefined
+  for (const t of [refreshTimer, recentTimer, liveRetry]) if (t) clearTimeout(t)
+  if (effortTimer) clearInterval(effortTimer)
+  refreshTimer = recentTimer = liveRetry = effortTimer = undefined
 }
 
 function setupMenu(): void {
@@ -468,9 +537,10 @@ function createWindow(): void {
     if (isSafeExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  // The window never navigates away from its own pages.
+  // The window never navigates away from its own pages (in live mode, the live server's).
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('data:') && !url.startsWith('file:')) {
+    const own = liveOriginNow ? isLivePage(url, liveOriginNow) : url.startsWith('data:') || url.startsWith('file:')
+    if (!own) {
       event.preventDefault()
       if (isSafeExternalUrl(url)) void shell.openExternal(url)
     }
@@ -504,13 +574,19 @@ if (!app.requestSingleInstanceLock()) {
     setupMerge()
     setupFetchNow()
     setupCatalog()
-    createWindow()
-    void refresh()
+    void loadConfig().then(config => {
+      liveOriginNow = liveOrigin(config.liveUrl)
+      liveUrlNow = liveOriginNow ? config.liveUrl : ''
+      createWindow()
+      if (liveOriginNow) startLive()
+      else void refresh()
+    })
     setupAutoUpdater(() => win)
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow()
-        void refresh()
+        if (liveOriginNow) startLive()
+        else void refresh()
       }
     })
   })

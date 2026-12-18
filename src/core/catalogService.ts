@@ -1,4 +1,4 @@
-import { cleanCatalog, isRepoId, mergeRepos, withMeta } from './catalog'
+import { cleanCatalog, cleanMeta, isEmptyMeta, isRepoId, mergeRepos, withMeta } from './catalog'
 import type { CatalogData } from './catalog'
 import { fetchCatalogRepos } from './catalogFetch'
 import type { Access, IO, Store } from './ports'
@@ -33,6 +33,29 @@ const serial = <T>(run: () => Promise<T>): Promise<T> => {
   saving = result.catch(() => {})
   return result
 }
+
+/**
+ * Brings in notes kept somewhere else (the desktop app's own catalog.json, from before the app showed the server's
+ * page): a repo's notes are taken only when what is held for it is empty, so nothing already kept here is overwritten.
+ * Returns what is held after and how many repos' notes were taken.
+ */
+export const importRepoMeta = (store: Store, incoming: unknown): Promise<{ catalog: CatalogData; imported: number }> =>
+  serial(async () => {
+    let next = await loadCatalog(store)
+    let imported = 0
+    const given = incoming && typeof incoming === 'object' && !Array.isArray(incoming) ? (incoming as Record<string, unknown>) : {}
+    for (const [id, raw] of Object.entries(given)) {
+      if (!isRepoId(id)) continue
+      const meta = cleanMeta(raw)
+      if (isEmptyMeta(meta)) continue
+      const held = next.meta[id]
+      if (held && !isEmptyMeta(held)) continue
+      next = withMeta(next, id, meta)
+      imported++
+    }
+    if (imported > 0) await store.set(KEY, next)
+    return { catalog: next, imported }
+  })
 
 /** Keeps one repo's notes. Rejects an id that is not `owner/name`. Returns what is held after. */
 export const saveRepoMeta = (store: Store, id: unknown, meta: unknown): Promise<CatalogData> =>

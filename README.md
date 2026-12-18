@@ -289,6 +289,13 @@ It uses the `gh` CLI you are signed in with, or `GITHUB_TOKEN`. Optional setting
 user-data folder (`%APPDATA%/Shipwatch` on Windows): `owner`, `includeForks`, `maxRepos`, `staleDays`, `aiNames`,
 `ignore`. `SHIPWATCH_OWNER` overrides the owner.
 
+**Live mode.** Set `liveUrl` in `config.json` (or `SHIPWATCH_LIVE_URL`) to the server's address, for example the
+`tailscale serve` address of the Shipwatch server below. The window then shows the server's page, so the desktop shows
+exactly what every other screen shows, and the app reads nothing from GitHub itself. It only sends the server what the
+server cannot read: this computer's Claude Code session time and tokens per repo (every 10 minutes, for the Builds tab),
+and once, the catalog notes it kept before live mode (never over notes already on the server). If the server can't be
+reached the window says so and tries again every 30 seconds. Without `liveUrl` the app builds the page itself as before.
+
 **It opens on what it already knows.** The last dashboard it read is saved (`board.json` in the same folder), and the stats
 history is saved too (`stats.json`), so the window shows both straight away on every start after the first. GitHub is
 read behind it: a banner says the repos shown are saved ones being updated (or why the update failed and when it will try

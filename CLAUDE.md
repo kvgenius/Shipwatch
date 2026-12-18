@@ -1,3 +1,18 @@
+# Shipwatch
+
+## The live server is the product; the desktop app shows it
+
+- **Build features on the server first.** The Shipwatch server (`server/`, running on the Holocron behind
+  `tailscale serve`) is the one place the report is built and its data kept. The desktop app (`app/`) is a window onto
+  it: with `liveUrl` set it shows the server's page and reads nothing from GitHub itself.
+- **A feature isn't done until the live site has it.** Data the page needs (like the repo catalog and its notes) is read
+  and stored by the server, and the page's buttons talk to the server (`window.shipwatch` in `server/src/web.ts`). Don't
+  add a feature only to the app's own page-building path (`app/src/main.ts` without `liveUrl`); that path is the
+  fallback for when no server is set.
+- **Only what the server can't reach comes from the PC:** this computer's Claude Code session time and tokens (the
+  app uploads them to `/api/effort`).
+- If a request doesn't say where a feature belongs, it belongs on the live site. Ask before building it anywhere else.
+
 <!-- kvg-standards:agent-board:start -->
 <!-- Managed by KVG_Standards (agent-board.md). Edits between these markers are overwritten by the sync; change the standard there instead. -->
 ## Agent Board: post a handoff when a task is done
